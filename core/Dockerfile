@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Tensiq Core: the base of every Tensiq machine. Ubuntu, the CUDA compiler and headers, Python
 # in its own environment, SSH, and the Tensiq boot and `tensiq` command.
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ARG CUDA=12.9
 ARG RELEASE=r1
