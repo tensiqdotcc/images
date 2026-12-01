@@ -1,0 +1,6 @@
+{
+  "id": "comfyui",
+  "name": "ComfyUI",
+  "services": [{ "name": "comfyui", "port": 8188, "url": "http://localhost:8188" }],
+  "tip": "ComfyUI: run the tunnel command from your rental page, then open http://localhost:8188"
+}

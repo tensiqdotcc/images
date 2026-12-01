@@ -1,0 +1,6 @@
+{
+  "id": "stable-diffusion",
+  "name": "Stable Diffusion",
+  "services": [{ "name": "forge", "port": 7860, "url": "http://localhost:7860" }],
+  "tip": "Stable Diffusion: run the tunnel command from your rental page, then open http://localhost:7860"
+}

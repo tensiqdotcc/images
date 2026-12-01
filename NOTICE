@@ -1,0 +1,23 @@
+Tensiq machine images
+Copyright 2026 Tensiq
+
+This repository is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The images built from it contain third-party software, each under its own license. Using an
+image means accepting them. The main ones:
+
+  Ubuntu 24.04                     Canonical and the Ubuntu packages' own licenses
+  NVIDIA CUDA Toolkit 12.9         NVIDIA CUDA Toolkit End User License Agreement
+  Python 3.12                      Python Software Foundation License
+  PyTorch, torchvision, torchaudio BSD-3-Clause
+  JupyterLab, ipywidgets           BSD-3-Clause
+  Ollama                           MIT
+  Open WebUI                       Open WebUI License (BSD-3-Clause with a branding clause;
+                                   its own name stays on screen)
+  ComfyUI                          GPL-3.0
+  Stable Diffusion WebUI Forge     AGPL-3.0
+  tini                             MIT
+  uv                               Apache-2.0 or MIT
+  huggingface_hub                  Apache-2.0
+
+Each is installed unmodified from its own source; its source and license are available there.

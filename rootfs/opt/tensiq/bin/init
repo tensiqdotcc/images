@@ -1,0 +1,28 @@
+#!/bin/bash
+# The entry of every Tensiq machine. Boots it once per container start, then holds it under a
+# small init that reaps finished processes, with nothing in the environment but our own settings.
+set -u
+
+started() { sed 's/^.*) //' /proc/1/stat 2>/dev/null | cut -d' ' -f20; }
+
+mapfile -t CLEAN < <(grep -E '^[A-Z_][A-Z0-9_]*=' /etc/tensiq/runtime.env)
+
+if [ "$(cat /run/tensiq/booted 2>/dev/null)" != "$(started)" ]; then
+  keys="${PUBLIC_KEY:-}"
+  [ -n "${SSH_PUBLIC_KEY:-}" ] && keys="${keys}"$'\n'"${SSH_PUBLIC_KEY}"
+  env -i "${CLEAN[@]}" TQ_KEYS="$keys" TQ_GUARD="${TQ_GUARD:-enforce}" /opt/tensiq/bin/boot || exit 70
+  started >/run/tensiq/booted
+fi
+
+if [ -r /run/tensiq/env ]; then
+  mapfile -t EXTRA < <(grep -E '^[A-Z_][A-Z0-9_]*=' /run/tensiq/env)
+  CLEAN+=("${EXTRA[@]}")
+fi
+
+# A plain wait becomes our own, which stops the services in order when the machine is stopped.
+if [ $# -eq 0 ] || [ "$*" = "sleep infinity" ]; then set -- /opt/tensiq/bin/hold; fi
+
+if [ "${TENSIQ_INIT:-}" = 1 ] || [ ! -x /usr/bin/tini ]; then
+  exec env -i "${CLEAN[@]}" TENSIQ_INIT=1 "$@"
+fi
+exec env -i "${CLEAN[@]}" TENSIQ_INIT=1 /usr/bin/tini -s -g -- "$@"

@@ -1,0 +1,13 @@
+#!/bin/bash
+: "${TENSIQ_STORE:=/workspace}"
+home=/opt/tensiq/apps/comfyui
+store="$TENSIQ_STORE/comfyui"
+mkdir -p "$store/models" "$store/output" "$store/input" "$store/user"
+if [ -d "$home/models" ] && [ ! -L "$home/models" ]; then
+  cp -rn "$home/models/." "$store/models/"
+  rm -rf "$home/models"
+fi
+ln -sfn "$store/models" "$home/models"
+cd "$home" || exit 1
+exec python main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch --enable-manager \
+  --output-directory "$store/output" --input-directory "$store/input" --user-directory "$store/user"

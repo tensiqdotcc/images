@@ -1,0 +1,6 @@
+{
+  "id": "pytorch",
+  "name": "Jupyter",
+  "services": [{ "name": "jupyter", "port": 8888, "url": "http://localhost:8888" }],
+  "tip": "Jupyter: run the tunnel command from your rental page, then open http://localhost:8888"
+}

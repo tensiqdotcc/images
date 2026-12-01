@@ -1,0 +1,365 @@
+#!/usr/bin/python3 -I
+"""tensiq: this machine at a glance.
+
+    tensiq               the machine, its GPUs, its app and its storage
+    tensiq gpu           check that the GPUs, the driver and PyTorch work together
+    tensiq app           the app's services; `tensiq app logs`, `tensiq app restart`
+    tensiq data          what /data is, and what it holds
+    tensiq version       this image
+"""
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+
+IMAGE = "/etc/tensiq/image.json"
+APP = "/opt/tensiq/app/app.json"
+FACTS = "/run/tensiq/facts.json"
+RUN = "/run/tensiq"
+LOGS = "/var/log/tensiq"
+MARK = ["X..", "X..", "XXX", "X.X", "XXo"]
+DOCS = "tensiq.cc/docs"
+
+
+def load(path, fallback=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {} if fallback is None else fallback
+
+
+def run(cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+class Ink:
+    def __init__(self):
+        on = sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb"
+        true = os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
+        self.on = on
+
+        def rgb(r, g, b, fallback):
+            if not on:
+                return ""
+            return f"\033[38;2;{r};{g};{b}m" if true else f"\033[38;5;{fallback}m"
+
+        self.hot = rgb(46, 125, 255, 33)
+        self.bone = rgb(238, 242, 247, 255)
+        self.muted = rgb(152, 161, 179, 248)
+        self.quiet = rgb(90, 98, 116, 242)
+        self.ok = rgb(61, 220, 151, 78)
+        self.warn = rgb(255, 181, 71, 215)
+        self.bold = "\033[1m" if on else ""
+        self.reset = "\033[0m" if on else ""
+
+
+INK = Ink()
+
+
+def paint(color, text):
+    return f"{color}{text}{INK.reset}" if INK.on else text
+
+
+# Facts, read once per boot and kept in /run.
+
+
+def gpu_facts():
+    rows = run(
+        [
+            "nvidia-smi",
+            "--query-gpu=name,memory.total,driver_version,compute_cap",
+            "--format=csv,noheader,nounits",
+        ]
+    )
+    gpus = []
+    for line in rows.splitlines():
+        parts = [part.strip() for part in line.split(",")]
+        if len(parts) >= 4:
+            try:
+                memory = round(int(parts[1]) / 1024)
+            except ValueError:
+                memory = None
+            gpus.append({"name": parts[0], "memory_gb": memory, "driver": parts[2], "compute_cap": parts[3]})
+    header = run(["nvidia-smi"])
+    cuda = None
+    for word in header.split("CUDA Version:")[1:2]:
+        cuda = word.split()[0] if word.split() else None
+    return gpus, cuda
+
+
+def data_facts():
+    mounted = os.path.ismount("/mnt") and os.path.islink("/data")
+    if not mounted:
+        return {"mounted": False}
+    usage = shutil.disk_usage("/data")
+    return {"mounted": True, "used_gb": round(usage.used / 1e9, 1), "free_gb": round(usage.free / 1e9, 1)}
+
+
+def write_facts():
+    gpus, cuda = gpu_facts()
+    facts = {"gpus": gpus, "cuda_driver": cuda, "name": read_text(f"{RUN}/name")}
+    os.makedirs(RUN, exist_ok=True)
+    with open(FACTS, "w") as f:
+        json.dump(facts, f)
+    return facts
+
+
+def read_text(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def facts():
+    found = load(FACTS)
+    return found if found else write_facts()
+
+
+def gpu_title(gpus):
+    if not gpus:
+        return "No GPU visible"
+    name = gpus[0]["name"]
+    for prefix in ("NVIDIA ", "GeForce ", "Tesla "):
+        name = name.replace(prefix, "")
+    memory = gpus[0].get("memory_gb")
+    each = f" · {memory} GB each" if memory and len(gpus) > 1 else (f" · {memory} GB" if memory else "")
+    count = f"{len(gpus)} × " if len(gpus) > 1 else ""
+    return f"{count}{name}{each}"
+
+
+# The app's services.
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.15):
+            return True
+    except OSError:
+        return False
+
+
+def services():
+    app = load(APP)
+    out = []
+    for service in app.get("services", []):
+        pid = read_text(f"{RUN}/{service['name']}.pid")
+        alive = bool(pid) and os.path.exists(f"/proc/{pid}")
+        port = service.get("port")
+        out.append({**service, "running": alive, "answering": port_open(port) if port else alive})
+    return app, out
+
+
+# What it says.
+
+
+def mark_rows():
+    rows = []
+    for row in MARK:
+        cells = []
+        for cell in row:
+            if cell == ".":
+                cells.append("  ")
+            elif cell == "o":
+                cells.append(paint(INK.hot, "██"))
+            else:
+                cells.append(paint(INK.bone, "██"))
+        rows.append(" ".join(cells))
+    return rows
+
+
+def stack_line(image, found):
+    parts = []
+    if found.get("gpus"):
+        parts.append(f"driver {found['gpus'][0]['driver']}")
+    if found.get("cuda_driver"):
+        parts.append(f"CUDA {found['cuda_driver']}")
+    if image.get("torch"):
+        parts.append(f"PyTorch {image['torch']}")
+    if image.get("python"):
+        parts.append(f"Python {image['python']}")
+    return " · ".join(parts)
+
+
+def app_line(app, states):
+    if not states:
+        return paint(INK.muted, "SSH only: install what you need with pip or apt")
+    first = next((state for state in states if state.get("url")), states[0])
+    ready = all(state["answering"] for state in states)
+    dot = paint(INK.ok if ready else INK.warn, "■")
+    what = "ready" if ready else "starting"
+    url = first.get("url", "")
+    return f"{dot} {paint(INK.bold, app.get('name', 'App'))} {paint(INK.muted, what)}  {url}"
+
+
+def data_line(found_data):
+    if found_data.get("mounted"):
+        kept = f"{found_data['used_gb']} GB kept, {found_data['free_gb']} GB free"
+        return f"{paint(INK.ok, '■')} {paint(INK.bold, '/data')} {paint(INK.muted, kept)}"
+    return f"{paint(INK.quiet, '■')} {paint(INK.bold, '/data')} {paint(INK.muted, 'not mounted: files go when the machine stops')}"
+
+
+def banner():
+    image = load(IMAGE)
+    found = facts()
+    app, states = services()
+    lines = [
+        f"{paint(INK.bold + INK.bone, 'Tensiq')}  {paint(INK.bone, gpu_title(found.get('gpus', [])))}",
+        paint(INK.muted, stack_line(image, found)),
+        "",
+        app_line(app, states),
+        data_line(data_facts()),
+    ]
+    print()
+    for mark, line in zip(mark_rows(), lines):
+        print(f"  {mark}   {line}")
+    tip = app.get("tip")
+    print()
+    if tip:
+        print(f"  {paint(INK.muted, tip)}")
+    print(f"  {paint(INK.quiet, 'tensiq')} {paint(INK.muted, 'status')}   {paint(INK.quiet, 'tensiq gpu')} {paint(INK.muted, 'check the GPUs')}   {paint(INK.quiet, DOCS)}")
+    print()
+
+
+def status():
+    write_facts()
+    banner()
+    found = facts()
+    for index, gpu in enumerate(found.get("gpus", [])):
+        print(f"  {paint(INK.quiet, f'GPU {index}')}  {gpu['name']}  {gpu.get('memory_gb')} GB  compute {gpu['compute_cap']}")
+    usage = shutil.disk_usage("/")
+    print(f"  {paint(INK.quiet, 'Disk ')}  {round(usage.free / 1e9)} GB free of {round(usage.total / 1e9)} GB, deleted when the machine stops")
+    print()
+
+
+def gpu_check(as_json):
+    image = load(IMAGE)
+    gpus, cuda = gpu_facts()
+    report = {"ok": True, "gpus": gpus, "cuda_driver": cuda, "problems": []}
+    if not gpus:
+        report["ok"] = False
+        report["problems"].append("nvidia-smi lists no GPU")
+    python = image.get("python_bin")
+    if python and os.path.exists(python):
+        probe = (
+            "import json,torch;"
+            "ok=torch.cuda.is_available();"
+            "r={'torch':torch.__version__,'cuda':torch.version.cuda,'available':ok,'arch':torch.cuda.get_arch_list()};"
+            "x=torch.ones(1024,1024,device='cuda') if ok else None;"
+            "r['kernel']=bool(ok and float((x@x).sum())>0);"
+            "print(json.dumps(r))"
+        )
+        out = run([python, "-c", probe], timeout=120)
+        try:
+            report["torch"] = json.loads(out.splitlines()[-1])
+        except (ValueError, IndexError):
+            report["torch"] = None
+            report["ok"] = False
+            report["problems"].append("PyTorch could not start")
+        torch = report.get("torch") or {}
+        if torch and not torch.get("kernel"):
+            report["ok"] = False
+            report["problems"].append("PyTorch cannot run a kernel on these GPUs")
+    if as_json:
+        print(json.dumps(report))
+    else:
+        print()
+        for gpu in gpus:
+            print(f"  {paint(INK.ok, '■')} {gpu['name']}  {gpu.get('memory_gb')} GB  driver {gpu['driver']}  compute {gpu['compute_cap']}")
+        torch = report.get("torch")
+        if torch:
+            mark = paint(INK.ok if torch.get("kernel") else INK.hot, "■")
+            print(f"  {mark} PyTorch {torch['torch']} for CUDA {torch['cuda']}: {'runs on these GPUs' if torch.get('kernel') else 'cannot run here'}")
+        for problem in report["problems"]:
+            print(f"  {paint(INK.hot, '■')} {problem}")
+        if report["ok"]:
+            print(f"  {paint(INK.muted, 'All good.')}")
+        print()
+    return 0 if report["ok"] else 1
+
+
+def app_command(args):
+    app, states = services()
+    action = args[0] if args else "status"
+    if not states:
+        print("This machine has no app running. Everything is over SSH.")
+        return 0
+    if action == "logs":
+        for state in states:
+            path = os.path.join(LOGS, f"{state['name']}.log")
+            print(paint(INK.bold, f"== {state['name']} ({path})"))
+            print("\n".join(read_text(path).splitlines()[-40:]))
+        return 0
+    if action == "restart":
+        for state in states:
+            pid = read_text(f"{RUN}/{state['name']}.pid")
+            if pid:
+                try:
+                    os.kill(int(pid), signal.SIGTERM)
+                except (OSError, ValueError):
+                    pass
+        print(f"Restarting {app.get('name', 'the app')}. It answers again in a few seconds.")
+        return 0
+    print()
+    for state in states:
+        mark = paint(INK.ok if state["answering"] else INK.warn, "■")
+        where = f"localhost:{state['port']}" if state.get("port") else ""
+        print(f"  {mark} {state['name']:<10} {'answering' if state['answering'] else 'starting'}  {where}")
+    if app.get("tip"):
+        print(f"\n  {paint(INK.muted, app['tip'])}")
+    print()
+    return 0
+
+
+def data_command():
+    found = data_facts()
+    print()
+    if found["mounted"]:
+        print(f"  {paint(INK.ok, '■')} /data is mounted: {found['used_gb']} GB kept, {found['free_gb']} GB free.")
+        print(f"  {paint(INK.muted, 'It stays when this machine stops, and comes back on the next one you start with it.')}")
+    else:
+        print(f"  {paint(INK.quiet, '■')} /data is not mounted on this machine.")
+        print(f"  {paint(INK.muted, 'Everything here is deleted when it stops. Start the next one with /data ticked to keep files.')}")
+    print(f"  {paint(INK.quiet, DOCS + '/storage')}")
+    print()
+    return 0
+
+
+def main(args):
+    command = args[0] if args else "status"
+    if command == "facts" and "--write" in args:
+        write_facts()
+        return 0
+    if command == "banner":
+        if sys.stdout.isatty():
+            banner()
+        return 0
+    if command == "status":
+        status()
+        return 0
+    if command == "gpu":
+        return gpu_check("--json" in args)
+    if command == "app":
+        return app_command(args[1:])
+    if command == "data":
+        return data_command()
+    if command == "version":
+        print(json.dumps(load(IMAGE), indent=2))
+        return 0
+    print(__doc__.strip())
+    return 0 if command in ("help", "-h", "--help") else 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)

@@ -1,0 +1,14 @@
+#!/bin/bash
+: "${TENSIQ_STORE:=/workspace}"
+mkdir -p "$TENSIQ_STORE" /run/jupyter
+cd "$TENSIQ_STORE" || exit 1
+# Reached only through the renter's SSH tunnel: it listens on this machine alone, answers only
+# to localhost names, and refuses requests that come from another site's page.
+exec env JUPYTER_RUNTIME_DIR=/run/jupyter jupyter lab \
+  --allow-root --no-browser --ip=127.0.0.1 --port=8888 \
+  --IdentityProvider.token='' --ServerApp.password='' \
+  --ServerApp.allow_remote_access=False --ServerApp.allow_origin='' --ServerApp.disable_check_xsrf=False \
+  --ServerApp.root_dir=/ --ServerApp.preferred_dir="$TENSIQ_STORE" \
+  --ServerApp.terminado_settings='{"shell_command":["/bin/bash","-l"]}' \
+  --FileContentsManager.delete_to_trash=False \
+  --LabApp.news_url=None --LabApp.check_for_updates_class=jupyterlab.NeverCheckForUpdate

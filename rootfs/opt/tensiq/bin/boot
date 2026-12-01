@@ -1,0 +1,163 @@
+#!/bin/bash
+# Brings a machine up: storage, keys, SSH, the app's services, and any first-start check.
+# `boot --ssh` only makes sure our own sshd is the one listening.
+set -uo pipefail
+umask 022
+
+RUN=/run/tensiq
+LOG=/var/log/tensiq
+APP=/opt/tensiq/app
+ONCE=/opt/tensiq/once
+STATE=/var/lib/tensiq
+mkdir -p "$RUN" "$LOG" "$STATE" /run/sshd
+
+log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >>"$LOG/boot.log"; }
+
+# On a first start, key setup waits its turn behind whoever else is setting SSH up.
+LOCK="$(cat "$ONCE/lock" 2>/dev/null || true)"
+HELD=0
+take_lock() {
+  [ -n "$LOCK" ] || return 0
+  # Left behind by a start that was cut short.
+  [ -d "$LOCK" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$LOCK" 2>/dev/null
+  local i=0
+  while ! mkdir "$LOCK" 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -ge 60 ] && return 0
+    sleep 0.5
+  done
+  HELD=1
+}
+drop_lock() {
+  [ "$HELD" = 1 ] && rmdir "$LOCK" 2>/dev/null
+  HELD=0
+}
+trap drop_lock EXIT
+
+# The sshd that listens: one whose parent is not an sshd.
+listener() {
+  local pid parent
+  for pid in $(pgrep -x sshd 2>/dev/null); do
+    parent="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    [ "$(ps -o comm= -p "${parent:-0}" 2>/dev/null)" = sshd ] && continue
+    echo "$pid"
+    return
+  done
+}
+
+ours() {
+  local pid
+  pid="$(listener)"
+  [ -n "$pid" ] && [ "$pid" = "$(cat "$RUN/sshd.ours" 2>/dev/null)" ]
+}
+
+ensure_sshd() {
+  ours && return 0
+  take_lock
+  local type made=0 old
+  for type in ed25519 ecdsa; do
+    [ -f "/etc/ssh/ssh_host_${type}_key" ] ||
+      ssh-keygen -q -t "$type" -N "" -f "/etc/ssh/ssh_host_${type}_key" </dev/null >/dev/null 2>&1
+  done
+  old="$(listener)"
+  if [ -n "$old" ]; then
+    kill "$old" 2>/dev/null
+    for _ in $(seq 1 60); do kill -0 "$old" 2>/dev/null || break; sleep 0.05; done
+  fi
+  if /usr/sbin/sshd -E "$LOG/sshd.log"; then
+    for _ in $(seq 1 60); do [ -n "$(listener)" ] && break; sleep 0.05; done
+    listener >"$RUN/sshd.ours"
+    log "sshd up"
+  else
+    log "sshd did not start"
+  fi
+  drop_lock
+  if [ ! -f /etc/ssh/ssh_host_rsa_key ]; then
+    ( ssh-keygen -q -t rsa -b 3072 -N "" -f /etc/ssh/ssh_host_rsa_key </dev/null >/dev/null 2>&1 &&
+        made="$(cat "$RUN/sshd.ours" 2>/dev/null)" && [ -n "$made" ] && kill -HUP "$made" 2>/dev/null ) &
+  fi
+}
+
+if [ "${1:-}" = "--ssh" ]; then
+  ensure_sshd
+  exit 0
+fi
+
+FIRST=1
+[ -e "$STATE/started-once" ] && FIRST=0
+log "boot $(cat /etc/tensiq/release 2>/dev/null) first=$FIRST"
+
+# Storage: a volume at /mnt is the renter's /data; without one, /workspace holds this run's files.
+if mountpoint -q /mnt 2>/dev/null; then
+  [ -e /data ] && [ ! -L /data ] || ln -sfn /mnt /data
+else
+  [ -L /data ] && rm -f /data
+fi
+if [ -L /data ]; then STORE=/data; else STORE=/workspace; fi
+mkdir -p "$STORE/.cache/huggingface" /workspace
+
+{
+  echo "TENSIQ_STORE=$STORE"
+  echo "HF_HOME=$STORE/.cache/huggingface"
+  if [ -x "$APP/env" ]; then STORE="$STORE" "$APP/env"; fi
+} >"$RUN/env.new" && mv -f "$RUN/env.new" "$RUN/env"
+{
+  grep -E '^[A-Z_][A-Z0-9_]*=' /etc/tensiq/runtime.env | grep -vE '^(HOME|SHELL|TERM)='
+  cat "$RUN/env"
+} >"$RUN/environment" && cat "$RUN/environment" >/etc/environment
+
+# Keys the start passed in, beside those already in place.
+install -d -m 700 /root/.ssh
+[ -e /root/.ssh/authorized_keys ] || install -m 600 /dev/null /root/.ssh/authorized_keys
+if [ -n "${TQ_KEYS:-}" ]; then
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    grep -qxF "$key" /root/.ssh/authorized_keys || printf '%s\n' "$key" >>/root/.ssh/authorized_keys
+  done <<<"$TQ_KEYS"
+fi
+
+ensure_sshd
+
+# The machine's name and facts come from the GPUs, which may answer slowly: never wait on them.
+[ -s "$RUN/name" ] || echo tensiq >"$RUN/name"
+(
+  gpu="$(timeout 20 nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null)"
+  count="$(printf '%s\n' "$gpu" | grep -c .)"
+  short="$(printf '%s' "$gpu" | head -n1 | sed -E 's/NVIDIA |GeForce |Tesla //g; s/ [0-9]+ ?GB.*//; s/[^A-Za-z0-9]+//g' | tr '[:upper:]' '[:lower:]')"
+  name="${short:-tensiq}"
+  [ "${count:-0}" -gt 1 ] && name="${name}x${count}"
+  echo "$name" >"$RUN/name"
+  timeout 60 /opt/tensiq/bin/tensiq facts --write >/dev/null 2>&1
+) </dev/null >/dev/null 2>&1 &
+
+if [ -d "$APP/services" ]; then
+  for service in "$APP"/services/*; do
+    [ -x "$service" ] || continue
+    setsid /opt/tensiq/bin/supervise "$(basename "$service")" "$service" </dev/null >/dev/null 2>&1 &
+  done
+fi
+
+# A first start runs the operator's own check, when the image has one (once/first-start), and a
+# machine that fails it stops at once. A later start of the same machine holds the renter's work,
+# so it is never refused and nothing on it is touched.
+if [ "$FIRST" = 1 ] && [ -x "$ONCE/first-start" ]; then
+  if "$ONCE/first-start"; then
+    log "check passed"
+  elif [ "${TQ_GUARD:-enforce}" = report ]; then
+    log "check found something (report only)"
+  else
+    log "check failed"
+    exit 1
+  fi
+fi
+
+/opt/tensiq/bin/tidy-keys >/dev/null 2>&1
+
+if [ "$FIRST" = 1 ]; then
+  date -u +%FT%TZ >"$STATE/started-once"
+  # What only a first start needs leaves with it.
+  rm -rf "$ONCE"
+fi
+
+setsid /opt/tensiq/bin/keeper </dev/null >/dev/null 2>&1 &
+exit 0

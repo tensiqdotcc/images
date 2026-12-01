@@ -1,0 +1,6 @@
+# Accepted on purpose: apt packages follow the pinned Ubuntu base, PyTorch is pinned through build
+# arguments, and a `cd` inside one RUN keeps a build step self-contained.
+ignored:
+  - DL3008
+  - DL3013
+  - DL3003

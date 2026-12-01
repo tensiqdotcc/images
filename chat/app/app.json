@@ -1,0 +1,9 @@
+{
+  "id": "ollama",
+  "name": "Open WebUI",
+  "services": [
+    { "name": "ollama", "port": 11434 },
+    { "name": "webui", "port": 8080, "url": "http://localhost:8080" }
+  ],
+  "tip": "Chat: run the tunnel command from your rental page, then open http://localhost:8080. Pull a model with: ollama pull llama3.3"
+}

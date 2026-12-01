@@ -1,0 +1,31 @@
+#!/bin/bash
+# Settles a machine after it starts, then keeps it settled. For the first ten minutes it makes
+# sure our own sshd is the one answering; after that it only starts one when nothing answers on
+# port 22, so whatever the renter sets up stays as they set it. Throughout, it runs the operator's
+# own upkeep (site/settle, when the image has it), keeps the key file to keys alone, and keeps logs
+# small.
+set -u
+began=$(date +%s)
+trim() {
+  local file size
+  for file in /var/log/tensiq/*.log; do
+    [ -f "$file" ] || continue
+    size=$(stat -c %s "$file" 2>/dev/null || echo 0)
+    if [ "$size" -gt 33554432 ]; then
+      tail -c 4194304 "$file" >"$file.trim" 2>/dev/null && cat "$file.trim" >"$file"
+      rm -f "$file.trim"
+    fi
+  done
+}
+while :; do
+  [ -x /opt/tensiq/site/settle ] && /opt/tensiq/site/settle >/dev/null 2>&1
+  /opt/tensiq/bin/tidy-keys >/dev/null 2>&1
+  if [ $(($(date +%s) - began)) -lt 600 ]; then
+    /opt/tensiq/bin/boot --ssh >/dev/null 2>&1
+    sleep 5
+  else
+    ss -ltn 2>/dev/null | grep -qE '[:.]22[[:space:]]' || /opt/tensiq/bin/boot --ssh >/dev/null 2>&1
+    trim
+    sleep 60
+  fi
+done

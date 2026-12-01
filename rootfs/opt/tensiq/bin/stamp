@@ -1,0 +1,17 @@
+#!/usr/bin/python3 -I
+"""stamp key=value ...: records facts about this image in /etc/tensiq/image.json at build time."""
+import json
+import sys
+
+PATH = "/etc/tensiq/image.json"
+try:
+    with open(PATH) as f:
+        image = json.load(f)
+except (OSError, ValueError):
+    image = {}
+for pair in sys.argv[1:]:
+    key, _, value = pair.partition("=")
+    image[key] = value
+with open(PATH, "w") as f:
+    json.dump(image, f, indent=2)
+    f.write("\n")

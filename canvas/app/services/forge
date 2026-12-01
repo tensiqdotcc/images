@@ -1,0 +1,14 @@
+#!/bin/bash
+: "${TENSIQ_STORE:=/workspace}"
+store="$TENSIQ_STORE/canvas"
+mkdir -p "$store"
+cd /opt/tensiq/apps/forge || exit 1
+# Settings kept from another version make it stop and wait for a key: set them aside instead.
+uid="$(sed -n 's/^VERSION_UID[^"]*"\([^"]*\)".*/\1/p' modules/launch_utils.py | head -n1)"
+if [ -n "$uid" ] && [ -s "$store/config.json" ] && ! grep -q "\"VERSION_UID\": *\"$uid\"" "$store/config.json"; then
+  for file in config.json ui-config.json; do
+    [ -e "$store/$file" ] && mv -f "$store/$file" "$store/$file.before-update"
+  done
+fi
+exec venv/bin/python launch.py --port 7860 --data-dir "$store" \
+  --skip-prepare-environment --skip-install --skip-version-check --skip-python-version-check

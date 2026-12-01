@@ -1,0 +1,16 @@
+#!/bin/bash
+: "${TENSIQ_STORE:=/workspace}"
+data="$TENSIQ_STORE/chat/webui"
+mkdir -p "$data"
+[ -s "$data/.secret" ] || (umask 077 && head -c 32 /dev/urandom | base64 >"$data/.secret")
+WEBUI_SECRET_KEY="$(cat "$data/.secret")"
+# No sign-in, since only the renter's tunnel reaches it; so only its own page may call it, or any
+# site open in the renter's browser could.
+export WEBUI_SECRET_KEY DATA_DIR="$data" \
+  WEBUI_AUTH=False \
+  WEBUI_NAME=Tensiq \
+  CORS_ALLOW_ORIGIN="http://localhost:8080;http://127.0.0.1:8080" \
+  OLLAMA_BASE_URL=http://127.0.0.1:11434 \
+  ENABLE_OPENAI_API=False \
+  SCARF_NO_ANALYTICS=true DO_NOT_TRACK=true ANONYMIZED_TELEMETRY=false
+exec /opt/tensiq/apps/webui/bin/open-webui serve --host 127.0.0.1 --port 8080

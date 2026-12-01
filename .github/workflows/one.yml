@@ -1,0 +1,36 @@
+name: one image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: The image to build again; its parent must already be published at this release
+        required: true
+        type: choice
+        options: [core, torch, lab, chat, flow, canvas]
+      release:
+        description: Release tag, such as r1
+        required: true
+        default: r1
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  RELEASE: ${{ inputs.release }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/image
+        with:
+          image: ${{ inputs.image }}
+          token: ${{ github.token }}
+          path: ${{ vars.IMAGE_PATH }}

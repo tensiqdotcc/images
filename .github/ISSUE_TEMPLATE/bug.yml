@@ -1,0 +1,31 @@
+name: Bug report
+description: Something in an image does not work as it should
+labels: [bug]
+body:
+  - type: dropdown
+    id: image
+    attributes:
+      label: Image
+      options: [core, torch, lab, chat, flow, canvas]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Release
+      description: Run `tensiq version` on the machine and paste the release, or the image tag you pulled.
+      placeholder: r2
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead. Logs are in /var/log/tensiq.
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: The first lines of `tensiq gpu`, if the GPU is involved.

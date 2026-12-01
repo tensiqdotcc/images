@@ -1,0 +1,29 @@
+#!/bin/bash
+# Keeps one service running: restarts it when it exits, waiting longer each time it fails fast.
+set -u
+name="$1"
+shift
+log="/var/log/tensiq/$name.log"
+pid_file="/run/tensiq/$name.pid"
+echo "$$" >"/run/tensiq/$name.supervise"
+child=""
+trap '[ -n "$child" ] && kill "$child" 2>/dev/null; exit 0' TERM INT
+delay=1
+while :; do
+  began=$(date +%s)
+  if [ -r /run/tensiq/env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /run/tensiq/env
+    set +a
+  fi
+  "$@" >>"$log" 2>&1 &
+  child=$!
+  echo "$child" >"$pid_file"
+  wait "$child"
+  code=$?
+  [ $(($(date +%s) - began)) -gt 60 ] && delay=1
+  printf '%s %s stopped (%s), starting again in %ss\n' "$(date -u +%FT%TZ)" "$name" "$code" "$delay" >>"$log"
+  sleep "$delay"
+  delay=$((delay * 2 > 30 ? 30 : delay * 2))
+done

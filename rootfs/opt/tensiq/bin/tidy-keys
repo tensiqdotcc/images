@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""Keeps /root/.ssh/authorized_keys to keys alone: each line's options and key, no comment."""
+import os
+import re
+import sys
+import tempfile
+
+PATH = "/root/.ssh/authorized_keys"
+KEY = re.compile(
+    r"^(?P<keep>.*?(?:ssh-ed25519|ssh-rsa|ssh-dss|ecdsa-sha2-nistp(?:256|384|521)"
+    r"|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[ \t]+[A-Za-z0-9+/]+={0,3})(?:[ \t].*)?$"
+)
+
+
+def tidy(path=PATH):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            before = f.read()
+    except OSError:
+        return False
+    lines = []
+    for line in before.splitlines():
+        found = None if line.lstrip().startswith("#") else KEY.match(line)
+        lines.append(found.group("keep") if found else line)
+    after = "\n".join(lines) + ("\n" if lines else "")
+    if after == before:
+        return False
+    stat = os.stat(path)
+    handle, temp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".keys-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(after)
+        os.chmod(temp, stat.st_mode & 0o777)
+        os.chown(temp, stat.st_uid, stat.st_gid)
+        # Someone wrote the file meanwhile: leave it, the next round reads it again.
+        if os.stat(path).st_mtime_ns != stat.st_mtime_ns:
+            os.unlink(temp)
+            return False
+        os.replace(temp, path)
+    except OSError:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+if __name__ == "__main__":
+    tidy(sys.argv[1] if len(sys.argv) > 1 else PATH)

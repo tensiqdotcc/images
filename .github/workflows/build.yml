@@ -1,0 +1,61 @@
+name: images
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release tag every image gets, such as r1
+        required: true
+        default: r1
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  RELEASE: ${{ inputs.release }}
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/image
+        with:
+          image: core
+          token: ${{ github.token }}
+          path: ${{ vars.IMAGE_PATH }}
+
+  on-core:
+    needs: core
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [torch, lab, chat]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/image
+        with:
+          image: ${{ matrix.image }}
+          token: ${{ github.token }}
+          path: ${{ vars.IMAGE_PATH }}
+
+  on-torch:
+    needs: on-core
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [flow, canvas]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/image
+        with:
+          image: ${{ matrix.image }}
+          token: ${{ github.token }}
+          path: ${{ vars.IMAGE_PATH }}

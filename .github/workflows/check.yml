@@ -1,0 +1,38 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Shell scripts
+        run: |
+          shellcheck -S warning rootfs/opt/tensiq/bin/{boot,keeper,hold,supervise,init} \
+            rootfs/opt/tensiq/share/shell.sh test/smoke.sh chat/app/env \
+            ./*/app/services/* shared/jupyter/services/*
+      - name: Python scripts
+        run: for f in rootfs/opt/tensiq/bin/{tensiq,tidy-keys,stamp}; do python3 -m py_compile "$f"; done
+      - name: Dockerfiles
+        run: |
+          docker run --rm -i -v "$PWD:/w:ro" -w /w \
+            hadolint/hadolint:v2.12.0@sha256:30a8fd2e785ab6176eed53f74769e04f125afb2f74a6c52aef7d463583b6d45e \
+            hadolint --failure-threshold error ./*/Dockerfile
+
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Boot a slim core and check it
+        run: bash test/smoke.sh

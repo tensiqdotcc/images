@@ -1,0 +1,25 @@
+#!/bin/bash
+# Keeps the machine up. On a stop it ends the services in order, so what they hold on /data is
+# written out before the machine goes.
+set -u
+stop() {
+  local file pid
+  for file in /run/tensiq/*.supervise; do
+    [ -r "$file" ] && kill "$(cat "$file")" 2>/dev/null
+  done
+  for file in /run/tensiq/*.pid; do
+    [ -r "$file" ] && kill "$(cat "$file")" 2>/dev/null
+  done
+  for _ in $(seq 1 14); do
+    pid=""
+    for file in /run/tensiq/*.pid; do
+      [ -r "$file" ] && kill -0 "$(cat "$file")" 2>/dev/null && pid=1
+    done
+    [ -z "$pid" ] && break
+    sleep 0.5
+  done
+  exit 0
+}
+trap stop TERM INT
+sleep infinity &
+wait $!
