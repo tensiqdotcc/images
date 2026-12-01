@@ -20,7 +20,8 @@ host_env=()
 # shellcheck source=/dev/null
 [ -r "$here/site/test/sealed.sh" ] && . "$here/site/test/sealed.sh"
 
-docker build --quiet --build-arg SLIM=1 -f "$here/core/Dockerfile" -t "$image" "$here" >/dev/null
+docker build --progress=plain --build-arg SLIM=1 --build-arg UBUNTU_MIRROR="${UBUNTU_MIRROR:-}" -f "$here/core/Dockerfile" -t "$image" "$here" >"$work/build.log" 2>&1 \
+  || { tail -n 40 "$work/build.log"; fail "core builds"; }
 ssh-keygen -q -t ed25519 -N "" -C "renter@laptop" -f "$work/key"
 
 start() {

@@ -50,6 +50,7 @@ runs:
           RELEASE=${{ env.RELEASE }}
           REVISION=${{ steps.facts.outputs.revision }}
           BUILT=${{ steps.facts.outputs.built }}
+          UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu
         labels: |
           org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
         tags: |

@@ -35,4 +35,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Boot a slim core and check it
+        env:
+          UBUNTU_MIRROR: http://azure.archive.ubuntu.com/ubuntu
         run: bash test/smoke.sh

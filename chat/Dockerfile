@@ -7,11 +7,12 @@ ARG RELEASE=r1
 ARG REVISION=dev
 ARG BUILT=unknown
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+ARG UBUNTU_MIRROR=
 ARG OLLAMA=0.40.17
 ARG OLLAMA_SHA256=1df9d6228bac5a22e420b242708c0d10e5b886db97bab99d446a41760f4e79af
 ARG OPENWEBUI=0.13.3
 
-RUN apt-get update && apt-get install --yes --no-install-recommends zstd && rm -rf /var/lib/apt/lists/* \
+RUN apt-fetch && apt-get install --yes --no-install-recommends zstd && apt-fetch --restore && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL "https://github.com/ollama/ollama/releases/download/v${OLLAMA}/ollama-linux-amd64.tar.zst" -o /tmp/ollama.tar.zst \
  && echo "${OLLAMA_SHA256}  /tmp/ollama.tar.zst" | sha256sum --check --quiet - \
  && tar --zstd -xf /tmp/ollama.tar.zst -C /usr && rm /tmp/ollama.tar.zst \

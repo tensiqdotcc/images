@@ -11,13 +11,16 @@ ARG SLIM=0
 ARG CUDA_KEYRING_SHA256=d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba
 ARG UV=0.13.8
 ARG HF_HUB=2.4.0
+ARG UBUNTU_MIRROR=
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-RUN apt-get update \
+# A mirror for the build only (UBUNTU_MIRROR), and an update that survives a flaky network.
+COPY rootfs/usr/local/sbin/apt-fetch /usr/local/sbin/apt-fetch
+RUN apt-fetch \
  && apt-get install --yes --no-install-recommends \
       ca-certificates curl wget gnupg git git-lfs jq less nano vim-tiny tmux htop rsync zip unzip \
       procps psmisc iproute2 iputils-ping lsof pciutils util-linux tzdata \
@@ -31,7 +34,7 @@ RUN apt-get update \
       && curl -fsSL "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${VERSION_ID//./}/x86_64/cuda-keyring_1.1-1_all.deb" -o /tmp/keyring.deb \
       && echo "${CUDA_KEYRING_SHA256}  /tmp/keyring.deb" | sha256sum --check --quiet - \
       && dpkg -i /tmp/keyring.deb && rm /tmp/keyring.deb \
-      && apt-get update \
+      && apt-fetch \
       && V="${CUDA//./-}" \
       && apt-get install --yes --no-install-recommends \
            "cuda-compiler-$V" "cuda-cudart-dev-$V" "cuda-driver-dev-$V" "cuda-nvrtc-dev-$V" \
@@ -42,7 +45,7 @@ RUN apt-get update \
     fi \
  && git lfs install --system \
  && { userdel --remove ubuntu 2>/dev/null || true; } \
- && apt-get autoremove --yes && apt-get clean \
+ && apt-get autoremove --yes && apt-get clean && apt-fetch --restore \
  && rm -rf /var/lib/apt/lists/* /etc/update-motd.d/* /etc/legal /etc/ssh/ssh_host_* \
  && : > /etc/motd
 
